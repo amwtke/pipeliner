@@ -22,6 +22,7 @@
 ![Version](https://img.shields.io/badge/version-0.1.0--SNAPSHOT-8b5cf6)
 
 [快速开始](#-快速开始) ·
+[架构图](#一张图看懂) ·
 [技术原理](docs/architecture.md) ·
 [使用指南](docs/user-guide.md) ·
 [运维手册](docs/operations.md) ·
@@ -255,6 +256,34 @@ STORE_PROFILE=mysql-store scripts/e2e.sh      # MySQL 控制面
 接入自己的应用、各脚本的用途，见 [快速开始](docs/getting-started.md)。
 
 ## 🔧 它是怎么工作的
+
+### 一张图看懂
+
+<p align="center">
+  <a href="docs/assets/architecture-sketch.png"><img src="docs/assets/architecture-sketch.png" alt="pipeliner 架构手绘笔记：左栏定义侧，中栏运行时，右栏控制面" width="960"></a>
+</p>
+<p align="center"><sub>架构手绘笔记，按 commit 4ba4f8b 的代码画的。点图看原尺寸。</sub></p>
+
+从左往右读，三栏各回答一个问题：
+
+| 栏 | 回答的问题 | 画了什么 |
+| --- | --- | --- |
+| ① 定义侧 | 你要写什么 | 一条 pipeline 分三段：拉数据、算、把结果推出去。多条 pipeline 用边和闸门连成一张 `PipelineGraph`。这张图只是图纸，里面没有运行状态。 |
+| ② 运行时 | 框架怎么把它跑起来 | `plan()` 把图切成若干个 run，并为每个 run 选好执行模式。master 每秒推进一步、判断闸门，不碰数据。每个 pod 都是 worker，在同一个消费组里领 chunk。一个 chunk 走四步：领、算、写、提交。下游积压时提交被拒绝，压力一跳一跳传回源头。 |
+| ③ 控制面 | 进程挂了怎么办 | 状态按 round → run → pipeline → chunk 四层记在控制面里。pod 挂了，做完的 chunk 不重算，没做完的由别的 pod 接手。master 换人后，从控制面和提交日志接着往下推。 |
+
+图上有几个名字是为了好记起的，和代码里的名字这样对应：
+
+| 图上 | 代码和文档里 |
+| --- | --- |
+| Puller | pipeline 的输入：`SplitSource`（读库），或上游通道 |
+| Runner | `RowRunner`（逐行）或 `BatchRunner`（整个 chunk 一起） |
+| Pusher | pipeline 的输出：`Sink`（写库），或接到下游通道的输出口 |
+| RunPlan | `ExecutionPlan`，`plan()` 的产物 |
+| 分层账本 | `ControlPlaneStore`，可以放 Redis 或 MySQL |
+| journal | 提交日志，worker 每提交一个 chunk 往里写一条事件 |
+
+### 部署起来是什么样
 
 ```mermaid
 flowchart LR
